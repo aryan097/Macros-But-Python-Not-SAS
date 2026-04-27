@@ -1,0 +1,400 @@
+================================================================================
+                        FOLDER MANAGER - USER MANUAL
+================================================================================
+
+A Python utility for managing folders in AWS S3 and on your local hard drive.
+One script, eight commands, callable from the shell or imported as a library.
+
+================================================================================
+TABLE OF CONTENTS
+================================================================================
+
+  1. FILES IN THIS PACKAGE
+  2. INSTALLATION
+  3. CONFIGURATION (config.ini)
+  4. COMMAND REFERENCE
+       4.1  create
+       4.2  exists
+       4.3  delete
+       4.4  list
+       4.5  info
+       4.6  copy
+       4.7  move
+       4.8  sync
+  5. COMMON FLAGS
+  6. BATCH MODE (paths.txt)
+  7. USING AS A PYTHON LIBRARY
+  8. EXIT CODES
+  9. SAFETY TIPS
+ 10. TROUBLESHOOTING
+
+
+================================================================================
+1. FILES IN THIS PACKAGE
+================================================================================
+
+  folder_creator.py    The main script (functions + CLI)
+  config.ini           Your AWS credentials and defaults
+  paths.txt            Sample input file for batch mode
+  requirements.txt     Python dependencies
+  instructions.txt     This file
+
+
+================================================================================
+2. INSTALLATION
+================================================================================
+
+Step 1 - Make sure Python 3.8+ is installed:
+
+    python --version
+
+Step 2 - Install dependencies:
+
+    pip install -r requirements.txt
+
+  Or directly:
+
+    pip install boto3
+
+Step 3 - (Optional but recommended) Use a virtual environment:
+
+    python -m venv venv
+    venv\Scripts\activate          (Windows)
+    source venv/bin/activate       (Linux / macOS)
+    pip install -r requirements.txt
+
+
+================================================================================
+3. CONFIGURATION (config.ini)
+================================================================================
+
+Open config.ini and replace the placeholders with your real AWS credentials:
+
+    [aws]
+    aws_access_key_id     = AKIA...your-key...
+    aws_secret_access_key = ...your-secret...
+    region_name           = ap-south-1
+
+    [s3]
+    default_bucket = my-default-bucket
+
+The default_bucket entry is optional. If set, you can omit --bucket on every
+command. If you pass --bucket on the CLI, that takes precedence.
+
+SECURE THIS FILE - it has secrets:
+  - Add config.ini to .gitignore so you never commit it
+  - Linux/macOS:  chmod 600 config.ini
+  - Windows:      Right-click -> Properties -> Security -> restrict to your user
+
+If your AWS environment uses an IAM role (EC2, ECS, Lambda, etc.) you can
+remove the [aws] section entirely and let boto3 pick up credentials from the
+role chain. The script does not require explicit credentials.
+
+
+================================================================================
+4. COMMAND REFERENCE
+================================================================================
+
+General syntax:
+
+    python folder_creator.py COMMAND [options]
+
+Run any subcommand with --help for its full option list:
+
+    python folder_creator.py create --help
+    python folder_creator.py delete --help
+
+
+-----------------------------------------------
+4.1  create  -  Create a folder (idempotent)
+-----------------------------------------------
+
+Creates a folder. If it already exists, the script logs that and exits cleanly.
+
+  S3 only:
+    python folder_creator.py create --target s3 --path raw/2026/04/ --bucket my-bucket
+
+  Local only:
+    python folder_creator.py create --target local --path D:\data\raw\2026\04\
+
+  Both at once (uses the same relative path for S3 key and local subfolder):
+    python folder_creator.py create --target both --path raw/2026/04/ ^
+        --bucket my-bucket --local-root D:\data
+
+  Dry-run (logs what would happen, makes no changes):
+    python folder_creator.py create --target s3 --path raw/2026/04/ ^
+        --bucket my-bucket --dry-run
+
+
+-----------------------------------------------
+4.2  exists  -  Check if a folder exists
+-----------------------------------------------
+
+Reports EXISTS or MISSING. For S3, also detects "implicit" folders (prefixes
+with objects under them but no folder marker), matching what you see in the
+AWS console.
+
+    python folder_creator.py exists --target s3 --path raw/2026/04/ --bucket my-bucket
+    python folder_creator.py exists --target local --path D:\data\raw\
+    python folder_creator.py exists --target both --path raw/2026/04/ ^
+        --bucket my-bucket --local-root D:\data
+
+
+-----------------------------------------------
+4.3  delete  -  Delete a folder
+-----------------------------------------------
+
+Safe by default: refuses to delete non-empty folders unless --recursive is
+explicitly passed. Asks for y/N confirmation unless --yes is passed.
+
+  Delete an empty folder:
+    python folder_creator.py delete --target s3 --path raw/2026/04/ --bucket my-bucket
+
+  Delete a folder and ALL its contents (interactive):
+    python folder_creator.py delete --target local --path D:\data\old --recursive
+
+  Skip the confirmation prompt (for scripts/cron):
+    python folder_creator.py delete --target s3 --path raw/2026/04/ ^
+        --bucket my-bucket --recursive --yes
+
+  Always do this first on production data:
+    python folder_creator.py delete --target s3 --path raw/2026/04/ ^
+        --bucket my-bucket --recursive --dry-run
+
+
+-----------------------------------------------
+4.4  list  -  List immediate folder contents
+-----------------------------------------------
+
+Lists the first level only (not recursive). Files are tagged [F], folders [F].
+Sizes shown in human-readable units.
+
+    python folder_creator.py list --target s3 --path raw/2026/04/ --bucket my-bucket
+    python folder_creator.py list --target local --path D:\data\raw\
+
+
+-----------------------------------------------
+4.5  info  -  Folder size + file count + last modified
+-----------------------------------------------
+
+Recursive scan. Tells you total size, number of files, and the most recent
+modification timestamp under the folder.
+
+    python folder_creator.py info --target s3 --path raw/2026/04/ --bucket my-bucket
+    python folder_creator.py info --target local --path D:\data\raw
+
+Output looks like:
+    LOCAL D:\data\raw | files=1247 | size=4.32 GB | last_modified=2026-04-27 14:33:21+00:00
+
+
+-----------------------------------------------
+4.6  copy  -  Recursive folder copy
+-----------------------------------------------
+
+S3: same-bucket only (use rclone or aws s3 sync for cross-bucket).
+Local: uses shutil.copytree under the hood.
+
+    python folder_creator.py copy --target s3 --path raw/ --dest archive/raw/ ^
+        --bucket my-bucket
+
+    python folder_creator.py copy --target local --path D:\data\raw ^
+        --dest D:\backup\raw
+
+Tip: Add --dry-run to preview what will be copied before doing it.
+
+
+-----------------------------------------------
+4.7  move  -  Rename/move a folder
+-----------------------------------------------
+
+Copy + delete source. Works the same way for S3 (where rename = copy + delete)
+and for local filesystem.
+
+    python folder_creator.py move --target s3 --path old/ --dest new/ --bucket my-bucket
+    python folder_creator.py move --target local --path D:\data\old --dest D:\data\new
+
+
+-----------------------------------------------
+4.8  sync  -  Mirror local folder tree to S3
+-----------------------------------------------
+
+Walks a local directory and creates matching folder markers in S3. Files are
+NOT uploaded - this only mirrors the directory STRUCTURE. Use this when you've
+designed a folder layout locally and want the same shape in S3.
+
+    python folder_creator.py sync --path D:\data\raw\ --bucket my-bucket ^
+        --s3-prefix archive/
+
+    Dry-run first:
+    python folder_creator.py sync --path D:\data\raw\ --bucket my-bucket ^
+        --s3-prefix archive/ --dry-run
+
+
+================================================================================
+5. COMMON FLAGS
+================================================================================
+
+These flags work on most commands:
+
+  --target {s3|local|both}   Where to act (required for create/exists/delete/
+                             list/info/copy/move; sync is local-to-S3 only).
+
+  --path PATH                A single folder path.
+
+  --path-file FILE           Text file with one path per line (batch mode).
+                             Mutually exclusive with --path.
+
+  --bucket NAME              S3 bucket name. Falls back to default_bucket
+                             from config.ini if omitted.
+
+  --local-root DIR           Root directory for relative local paths.
+                             Defaults to the current directory.
+                             Absolute paths in --path ignore this.
+
+  --config FILE              Path to config.ini. Defaults to ./config.ini.
+
+  --dry-run                  Log actions without changing anything.
+                             Available on create, delete, copy, move, sync.
+
+  --recursive                (delete/copy/move only) Apply to contents too.
+
+  --yes                      (delete only) Skip y/N confirmation.
+
+  --dest PATH                (copy/move only) Destination path.
+
+  --s3-prefix PATH           (sync only) Where to put folders in S3.
+
+
+================================================================================
+6. BATCH MODE (paths.txt)
+================================================================================
+
+Many commands accept --path-file instead of --path to process many folders
+in one run. The file format is simple:
+
+    # Lines starting with # are comments.
+    # Blank lines are ignored.
+
+    raw/2026/04/28/
+    processed/2026/04/28/
+    archive/2026/04/
+
+Example: create all the folders listed in paths.txt on both S3 and local:
+
+    python folder_creator.py create --target both --path-file paths.txt ^
+        --bucket my-bucket --local-root D:\data
+
+Example: check existence of a list of folders:
+
+    python folder_creator.py exists --target s3 --path-file paths.txt ^
+        --bucket my-bucket
+
+
+================================================================================
+7. USING AS A PYTHON LIBRARY
+================================================================================
+
+Every function is importable. Example:
+
+    from folder_creator import (
+        create_s3_folder, create_local_folder,
+        s3_folder_exists, local_folder_exists,
+        delete_s3_folder, delete_local_folder,
+        list_s3_folder, list_local_folder,
+        info_s3_folder, info_local_folder,
+        copy_s3_folder, copy_local_folder,
+        move_s3_folder, move_local_folder,
+        sync_local_tree_to_s3,
+    )
+
+    # Create only if missing
+    if not local_folder_exists("/data/raw/2026/04/28"):
+        create_local_folder("/data/raw/2026/04/28")
+
+    # Folder size report
+    stats = info_s3_folder("my-bucket", "raw/2026/04/")
+    print(f"Size: {stats['size_human']}, Files: {stats['files']}")
+
+    # Build today's S3 partition path
+    from datetime import date
+    today = date.today()
+    create_s3_folder("my-bucket", f"raw/{today.year}/{today.month:02d}/{today.day:02d}/")
+
+Every function returns True on success and False on failure, and logs details
+to stdout. No exceptions bubble up under normal operation - check the return
+value if you need to branch.
+
+
+================================================================================
+8. EXIT CODES
+================================================================================
+
+  0   Success - everything completed cleanly.
+  1   Bad arguments or missing config file.
+  2   Some operations failed (count is shown in the warning log).
+
+Useful in shell scripts:
+
+    python folder_creator.py create --target s3 --path raw/2026/04/ --bucket my-bucket
+    if errorlevel 1 (
+        echo Folder creation failed
+        exit /b 1
+    )
+
+
+================================================================================
+9. SAFETY TIPS
+================================================================================
+
+- ALWAYS run delete with --dry-run first on real data. Especially with
+  --recursive. S3 deletes do not go to a recycle bin.
+
+- Enable S3 bucket versioning if you handle important data. With versioning
+  on, deleted objects can be restored.
+
+- Keep config.ini out of version control. If you accidentally commit AWS
+  keys, rotate them immediately in the AWS console.
+
+- Use IAM roles instead of access keys whenever possible (EC2, ECS, Lambda,
+  GitHub Actions OIDC, etc.).
+
+- The non-recursive default for delete is intentional - it is a guardrail.
+  Do not get into the habit of always passing --recursive.
+
+
+================================================================================
+10. TROUBLESHOOTING
+================================================================================
+
+PROBLEM: "Config file not found: config.ini"
+  -> You are running from a folder that does not contain config.ini. Either
+     cd into the right folder, or pass --config /full/path/to/config.ini.
+
+PROBLEM: "AWS credentials missing or invalid"
+  -> Check the [aws] section of config.ini. Confirm the key is not expired
+     and has S3 permissions.
+
+PROBLEM: "An error occurred (403) when calling the HeadObject operation"
+  -> Either the credentials are wrong, OR the IAM user/role lacks
+     s3:GetObject / s3:ListBucket permissions on the target bucket.
+
+PROBLEM: "Folder is not empty (N items). Use --recursive."
+  -> The default delete refuses non-empty folders. Pass --recursive to
+     remove the contents too.
+
+PROBLEM: Permission denied on local folder
+  -> On Windows, run the terminal as administrator. On Linux, check the
+     folder owner with `ls -ld /path` and use sudo or chown as needed.
+
+PROBLEM: Module not found: boto3
+  -> pip install -r requirements.txt
+     or: pip install boto3
+
+PROBLEM: Need to use a different region
+  -> Update region_name in config.ini, or set AWS_DEFAULT_REGION as an
+     environment variable.
+
+
+================================================================================
+END OF MANUAL
+================================================================================
