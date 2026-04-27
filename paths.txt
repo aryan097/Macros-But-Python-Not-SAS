@@ -1,0 +1,4 @@
+# One folder path per line. Lines starting with # are ignored.
+raw/2026/04/28/
+processed/2026/04/28/
+archive/2026/04/
